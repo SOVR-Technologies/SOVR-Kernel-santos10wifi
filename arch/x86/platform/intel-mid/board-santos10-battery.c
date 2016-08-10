@@ -61,6 +61,7 @@ struct sec_bat_cable {
 static struct sec_bat_cable support_cable_list[] = {
 	{ .cable_type = EXTCON_TA, },
 	{ .cable_type = EXTCON_USB, },
+	{ .cable_type = EXTCON_CHARGE_DOWNSTREAM, },
 	{ .cable_type = EXTCON_CEA936_CHG, },
 	{ .cable_type = EXTCON_DESKDOCK_VB, },
 	{ .cable_type = EXTCON_CARDOCK_VB, },
@@ -397,6 +398,7 @@ static bool sec_bat_check_cable_result_callback(
 
 	switch (cable_type) {
 	case POWER_SUPPLY_TYPE_USB:
+	case POWER_SUPPLY_TYPE_USB_CDP:
 		pr_info("%s set vbus applied\n",
 			__func__);
 		break;
@@ -820,6 +822,12 @@ static void sec_bat_cable_event_worker(struct work_struct *work)
 	case EXTCON_SMARTDOCK_USB:
 		if (cable->cable_state)
 			current_cable_type = POWER_SUPPLY_TYPE_USB;
+		else
+			current_cable_type = POWER_SUPPLY_TYPE_BATTERY;
+		break;
+	case EXTCON_CHARGE_DOWNSTREAM:
+		if (cable->cable_state)
+			current_cable_type = POWER_SUPPLY_TYPE_USB_CDP;
 		else
 			current_cable_type = POWER_SUPPLY_TYPE_BATTERY;
 		break;
