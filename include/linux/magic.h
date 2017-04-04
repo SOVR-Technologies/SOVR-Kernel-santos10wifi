@@ -70,6 +70,5 @@
 
 #define F2FS_SUPER_MAGIC	0xF2F52010
 
-#define SDCARDFS_SUPER_MAGIC    0xb550ca10
 
 #endif /* __LINUX_MAGIC_H__ */
