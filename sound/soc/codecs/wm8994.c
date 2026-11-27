@@ -984,12 +984,16 @@ static int sovr_hp_applied_db;
 static int sovr_eq_enable;
 static int sovr_eq_gains[5];
 static int sovr_mono_downmix;
+static int sovr_dac_drc_disable = 1;
+static int sovr_noise_gate_disable = 1;
+static int sovr_eq_headroom_applied;
 
 static void wm8994_update_class_w(struct snd_soc_codec *codec);
 
 static void sovr_wm8994_apply(struct snd_soc_codec *codec)
 {
 	u16 eq1, eq2;
+	int max_boost, headroom_steps, i;
 
 	if (!codec)
 		return;
@@ -1018,6 +1022,39 @@ static void sovr_wm8994_apply(struct snd_soc_codec *codec)
 	snd_soc_update_bits(codec, WM8994_AIF1_DAC1_FILTERS_1,
 			    WM8994_AIF1DAC1_MONO,
 			    sovr_mono_downmix ? WM8994_AIF1DAC1_MONO : 0);
+
+	if (sovr_dac_drc_disable)
+		snd_soc_update_bits(codec, WM8994_AIF1_DRC1_1,
+				    WM8994_AIF1DAC1_DRC_ENA, 0);
+
+	if (sovr_noise_gate_disable)
+		snd_soc_update_bits(codec, WM8958_AIF1_DAC1_NOISE_GATE,
+				    WM8958_AIF1DAC1_NG_ENA, 0);
+
+	max_boost = 0;
+	if (sovr_eq_enable) {
+		for (i = 0; i < 5; i++) {
+			if (sovr_eq_gains[i] > max_boost)
+				max_boost = sovr_eq_gains[i];
+		}
+	}
+	headroom_steps = (max_boost * 8 + 2) / 3;
+	if (headroom_steps != sovr_eq_headroom_applied) {
+		int delta_steps = headroom_steps - sovr_eq_headroom_applied;
+		int dl = snd_soc_read(codec, WM8994_AIF1_DAC1_LEFT_VOLUME);
+		int dr = snd_soc_read(codec, WM8994_AIF1_DAC1_RIGHT_VOLUME);
+		if (dl >= 0 && dr >= 0) {
+			int nl = clamp_t(int, (dl & WM8994_AIF1DAC1L_VOL_MASK) - delta_steps, 0, 0xC0);
+			int nr = clamp_t(int, (dr & WM8994_AIF1DAC1R_VOL_MASK) - delta_steps, 0, 0xC0);
+			snd_soc_update_bits(codec, WM8994_AIF1_DAC1_LEFT_VOLUME,
+					    WM8994_AIF1DAC1L_VOL_MASK | WM8994_AIF1DAC1_VU,
+					    nl | WM8994_AIF1DAC1_VU);
+			snd_soc_update_bits(codec, WM8994_AIF1_DAC1_RIGHT_VOLUME,
+					    WM8994_AIF1DAC1R_VOL_MASK | WM8994_AIF1DAC1_VU,
+					    nr | WM8994_AIF1DAC1_VU);
+			sovr_eq_headroom_applied = headroom_steps;
+		}
+	}
 
 	eq1 = (((u16)(sovr_eq_gains[0] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B1_GAIN_SHIFT) |
 	      (((u16)(sovr_eq_gains[1] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B2_GAIN_SHIFT) |
@@ -1079,6 +1116,8 @@ SOVR_BOOL_ATTR(dac_direct, sovr_dac_direct);
 SOVR_BOOL_ATTR(fll_tuning, sovr_fll_tuning);
 SOVR_BOOL_ATTR(eq_enable, sovr_eq_enable);
 SOVR_BOOL_ATTR(mono_downmix, sovr_mono_downmix);
+SOVR_BOOL_ATTR(dac_drc_disable, sovr_dac_drc_disable);
+SOVR_BOOL_ATTR(noise_gate_disable, sovr_noise_gate_disable);
 
 static ssize_t headphone_gain_db_show(struct kobject *kobj,
 				    struct kobj_attribute *attr, char *buf)
@@ -1091,7 +1130,7 @@ static ssize_t headphone_gain_db_store(struct kobject *kobj,
 				     const char *buf, size_t count)
 {
 	long v;
-	if (kstrtol(buf, 10, &v) || v < -12 || v > 6)
+	if (kstrtol(buf, 10, &v) || v < -12 || v > 12)
 		return -EINVAL;
 	sovr_hp_gain_db = (int)v;
 	sovr_wm8994_apply(sovr_wm8994_codec);
@@ -1127,7 +1166,7 @@ static ssize_t status_show(struct kobject *kobj,
 			   struct kobj_attribute *attr, char *buf)
 {
 	struct snd_soc_codec *codec = sovr_wm8994_codec;
-	int osr, mix1, mix2, fll4, fll5, hpl, hpr, eq1, flt1;
+	int osr, mix1, mix2, fll4, fll5, hpl, hpr, eq1, flt1, drc1, ng1, dac1l;
 
 	if (!codec)
 		return scnprintf(buf, PAGE_SIZE, "offline\n");
@@ -1142,16 +1181,19 @@ static ssize_t status_show(struct kobject *kobj,
 	hpr = snd_soc_read(codec, WM8994_RIGHT_OUTPUT_VOLUME);
 	eq1 = snd_soc_read(codec, WM8994_AIF1_DAC1_EQ_GAINS_1);
 	flt1 = snd_soc_read(codec, WM8994_AIF1_DAC1_FILTERS_1);
+	drc1 = snd_soc_read(codec, WM8994_AIF1_DRC1_1);
+	ng1 = snd_soc_read(codec, WM8958_AIF1_DAC1_NOISE_GATE);
+	dac1l = snd_soc_read(codec, WM8994_AIF1_DAC1_LEFT_VOLUME);
 	pm_runtime_put(codec->dev);
 
 	return scnprintf(buf, PAGE_SIZE,
 			 "OSR=0x%04x (DAC128=%d ADC128=%d) "
 			 "MIX1=0x%04x MIX2=0x%04x (DAC_Direct=%d) "
 			 "FLL1_CTRL4=0x%04x FLL1_CTRL5=0x%04x HPL=0x%04x HPR=0x%04x "
-			 "EQ1=0x%04x FLT1=0x%04x\n",
+			 "EQ1=0x%04x FLT1=0x%04x DRC1=0x%04x NG1=0x%04x DAC1L=0x%04x\n",
 			 osr, !!(osr & WM8994_DAC_OSR128), !!(osr & WM8994_ADC_OSR128),
 			 mix1, mix2, !!((mix1 & WM8994_DAC1L_TO_HPOUT1L) && (mix2 & WM8994_DAC1R_TO_HPOUT1R)),
-			 fll4, fll5, hpl, hpr, eq1, flt1);
+			 fll4, fll5, hpl, hpr, eq1, flt1, drc1, ng1, dac1l);
 }
 static struct kobj_attribute status_attr = __ATTR_RO(status);
 
@@ -1164,6 +1206,8 @@ static struct attribute *sovr_sound_attrs[] = {
 	&eq_enable_attr.attr,
 	&eq_gains_attr.attr,
 	&mono_downmix_attr.attr,
+	&dac_drc_disable_attr.attr,
+	&noise_gate_disable_attr.attr,
 	&status_attr.attr,
 	NULL,
 };
