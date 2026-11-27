@@ -17,6 +17,8 @@
 
 #include <linux/spinlock.h>
 #include <linux/mutex.h>
+#include <linux/lzo.h>
+#include <linux/lz4.h>
 
 #include "../zsmalloc/zsmalloc.h"
 
@@ -101,10 +103,22 @@ struct zram_stats {
 	u32 pages_expand;	/* % of incompressible pages */
 };
 
+enum zram_comp_alg {
+	ZRAM_COMP_ALG_LZO = 0,
+	ZRAM_COMP_ALG_LZ4 = 1,
+};
+
+struct zram_comp_stream {
+	void *workmem;
+	void *buffer;
+	struct mutex mutex;
+};
+
 struct zram {
 	struct zs_pool *mem_pool;
-	void *compress_workmem;
-	void *compress_buffer;
+	struct zram_comp_stream *streams;
+	unsigned int num_streams;
+	unsigned int comp_alg;
 	struct table *table;
 	spinlock_t stat64_lock;	/* protect 64-bit stats */
 	struct rw_semaphore lock; /* protect compression buffers and table

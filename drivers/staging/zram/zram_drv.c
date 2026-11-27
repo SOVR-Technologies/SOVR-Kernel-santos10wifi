@@ -30,6 +30,7 @@
 #include <linux/highmem.h>
 #include <linux/slab.h>
 #include <linux/lzo.h>
+#include <linux/lz4.h>
 #include <linux/string.h>
 #include <linux/vmalloc.h>
 
@@ -203,6 +204,54 @@ static inline int is_partial_io(struct bio_vec *bvec)
 	return bvec->bv_len != PAGE_SIZE;
 }
 
+static struct zram_comp_stream *zram_comp_strm_get(struct zram *zram)
+{
+	unsigned int idx = raw_smp_processor_id() % zram->num_streams;
+	struct zram_comp_stream *strm = &zram->streams[idx];
+
+	mutex_lock(&strm->mutex);
+	return strm;
+}
+
+static void zram_comp_strm_put(struct zram_comp_stream *strm)
+{
+	mutex_unlock(&strm->mutex);
+}
+
+static int zram_compress_page(struct zram *zram, struct zram_comp_stream *strm,
+			      const unsigned char *src, size_t *clen)
+{
+	int ret;
+
+	if (zram->comp_alg == ZRAM_COMP_ALG_LZ4) {
+		ret = lz4_compress(src, PAGE_SIZE, strm->buffer, clen,
+				   strm->workmem);
+		return ret ? -EIO : 0;
+	}
+
+	ret = lzo1x_1_compress(src, PAGE_SIZE, strm->buffer, clen,
+			       strm->workmem);
+	return (ret == LZO_E_OK) ? 0 : ret;
+}
+
+static int zram_decompress_page(struct zram *zram, const unsigned char *src,
+				size_t slen, unsigned char *dst)
+{
+	int ret;
+	size_t dlen = PAGE_SIZE;
+
+	if (zram->comp_alg == ZRAM_COMP_ALG_LZ4) {
+		ret = lz4_decompress_unknownoutputsize((const char *)src, slen,
+							 (char *)dst, &dlen);
+		if (ret || dlen != PAGE_SIZE)
+			return -EIO;
+		return 0;
+	}
+
+	ret = lzo1x_decompress_safe(src, slen, dst, &dlen);
+	return (ret == LZO_E_OK) ? 0 : ret;
+}
+
 static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 			  u32 index, int offset, struct bio *bio)
 {
@@ -249,9 +298,8 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 
 	cmem = zs_map_object(zram->mem_pool, zram->table[index].handle);
 
-	ret = lzo1x_decompress_safe(cmem + sizeof(*zheader),
-				    zram->table[index].size,
-				    uncmem, &clen);
+	ret = zram_decompress_page(zram, cmem + sizeof(*zheader),
+				   zram->table[index].size, uncmem);
 
 	if (is_partial_io(bvec)) {
 		memcpy(user_mem + bvec->bv_offset, uncmem + offset,
@@ -263,7 +311,7 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 	kunmap_atomic(user_mem);
 
 	/* Should NEVER happen. Return bio error if it does. */
-	if (unlikely(ret != LZO_E_OK)) {
+	if (unlikely(ret)) {
 		pr_err("Decompression failed! err=%d, page=%u\n", ret, index);
 		zram_stat64_inc(zram, &zram->stats.failed_reads);
 		return ret;
@@ -296,13 +344,12 @@ static int zram_read_before_write(struct zram *zram, char *mem, u32 index)
 		return 0;
 	}
 
-	ret = lzo1x_decompress_safe(cmem + sizeof(*zheader),
-				    zram->table[index].size,
-				    mem, &clen);
+	ret = zram_decompress_page(zram, cmem + sizeof(*zheader),
+				   zram->table[index].size, mem);
 	zs_unmap_object(zram->mem_pool, zram->table[index].handle);
 
 	/* Should NEVER happen. Return bio error if it does. */
-	if (unlikely(ret != LZO_E_OK)) {
+	if (unlikely(ret)) {
 		pr_err("Decompression failed! err=%d, page=%u\n", ret, index);
 		zram_stat64_inc(zram, &zram->stats.failed_reads);
 		return ret;
@@ -314,42 +361,37 @@ static int zram_read_before_write(struct zram *zram, char *mem, u32 index)
 static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 			   int offset)
 {
-	int ret;
+	int ret = 0;
 	u32 store_offset;
 	size_t clen;
 	void *handle;
 	struct zobj_header *zheader;
 	struct page *page, *page_store;
 	unsigned char *user_mem, *cmem, *src, *uncmem = NULL;
+	struct zram_comp_stream *strm = NULL;
+	int locked_write = 0;
 
 	page = bvec->bv_page;
-	src = zram->compress_buffer;
 
 	if (is_partial_io(bvec)) {
-		/*
-		 * This is a partial IO. We need to read the full page
-		 * before to write the changes.
-		 */
 		uncmem = kmalloc(PAGE_SIZE, GFP_NOIO);
 		if (!uncmem) {
 			pr_info("Error allocating temp memory!\n");
 			ret = -ENOMEM;
 			goto out;
 		}
+		down_read(&zram->lock);
 		ret = zram_read_before_write(zram, uncmem, index);
+		up_read(&zram->lock);
 		if (ret) {
 			kfree(uncmem);
 			goto out;
 		}
 	}
 
-	/*
-	 * System overwrites unused sectors. Free memory associated
-	 * with this sector now.
-	 */
-	if (zram->table[index].handle ||
-	    zram_test_flag(zram, index, ZRAM_ZERO))
-		zram_free_page(zram, index);
+	/* Acquire per-CPU compression stream before kmap_atomic (sleepable mutex) */
+	strm = zram_comp_strm_get(zram);
+	src = strm->buffer;
 
 	user_mem = kmap_atomic(page);
 
@@ -363,31 +405,35 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 		kunmap_atomic(user_mem);
 		if (is_partial_io(bvec))
 			kfree(uncmem);
+		zram_comp_strm_put(strm);
+		strm = NULL;
+
+		down_write(&zram->lock);
+		if (zram->table[index].handle ||
+		    zram_test_flag(zram, index, ZRAM_ZERO))
+			zram_free_page(zram, index);
 		zram_stat_inc(&zram->stats.pages_zero);
 		zram_set_flag(zram, index, ZRAM_ZERO);
-		ret = 0;
-		goto out;
+		up_write(&zram->lock);
+		return 0;
 	}
 
-	ret = lzo1x_1_compress(uncmem, PAGE_SIZE, src, &clen,
-			       zram->compress_workmem);
+	ret = zram_compress_page(zram, strm, uncmem, &clen);
 
 	kunmap_atomic(user_mem);
 	if (is_partial_io(bvec))
-			kfree(uncmem);
+		kfree(uncmem);
 
-	if (unlikely(ret != LZO_E_OK)) {
+	if (unlikely(ret)) {
 		pr_err("Compression failed! err=%d\n", ret);
 		goto out;
 	}
 
-	/*
-	 * Page is incompressible. Store it as-is (uncompressed)
-	 * since we do not want to return too many disk write
-	 * errors which has side effect of hanging the system.
-	 */
 	if (unlikely(clen > max_zpage_size)) {
 		clen = PAGE_SIZE;
+		zram_comp_strm_put(strm);
+		strm = NULL;
+
 		page_store = alloc_page(GFP_NOIO | __GFP_HIGHMEM);
 		if (unlikely(!page_store)) {
 			pr_info("Error allocating memory for "
@@ -395,6 +441,12 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 			ret = -ENOMEM;
 			goto out;
 		}
+
+		down_write(&zram->lock);
+		locked_write = 1;
+		if (zram->table[index].handle ||
+		    zram_test_flag(zram, index, ZRAM_ZERO))
+			zram_free_page(zram, index);
 
 		store_offset = 0;
 		zram_set_flag(zram, index, ZRAM_UNCOMPRESSED);
@@ -404,6 +456,12 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 		cmem = kmap_atomic(page_store);
 		goto memstore;
 	}
+
+	down_write(&zram->lock);
+	locked_write = 1;
+	if (zram->table[index].handle ||
+	    zram_test_flag(zram, index, ZRAM_ZERO))
+		zram_free_page(zram, index);
 
 	handle = zs_malloc(zram->mem_pool, clen + sizeof(*zheader));
 	if (!handle) {
@@ -442,9 +500,16 @@ memstore:
 	if (clen <= PAGE_SIZE / 2)
 		zram_stat_inc(&zram->stats.good_compress);
 
+	up_write(&zram->lock);
+	if (strm)
+		zram_comp_strm_put(strm);
 	return 0;
 
 out:
+	if (locked_write)
+		up_write(&zram->lock);
+	if (strm)
+		zram_comp_strm_put(strm);
 	if (ret)
 		zram_stat64_inc(zram, &zram->stats.failed_writes);
 	return ret;
@@ -460,9 +525,7 @@ static int zram_bvec_rw(struct zram *zram, struct bio_vec *bvec, u32 index,
 		ret = zram_bvec_read(zram, bvec, index, offset, bio);
 		up_read(&zram->lock);
 	} else {
-		down_write(&zram->lock);
 		ret = zram_bvec_write(zram, bvec, index, offset);
-		up_write(&zram->lock);
 	}
 
 	return ret;
@@ -590,12 +653,18 @@ void __zram_reset_device(struct zram *zram)
 
 	zram->init_done = 0;
 
-	/* Free various per-device buffers */
-	kfree(zram->compress_workmem);
-	free_pages((unsigned long)zram->compress_buffer, 1);
-
-	zram->compress_workmem = NULL;
-	zram->compress_buffer = NULL;
+	/* Free per-stream compression buffers */
+	if (zram->streams) {
+		unsigned int i;
+		for (i = 0; i < zram->num_streams; i++) {
+			kfree(zram->streams[i].workmem);
+			if (zram->streams[i].buffer)
+				free_pages((unsigned long)zram->streams[i].buffer, 1);
+		}
+		kfree(zram->streams);
+		zram->streams = NULL;
+		zram->num_streams = 0;
+	}
 
 	/* Free all pages that are still in this zram device */
 	for (index = 0; index < zram->disksize >> PAGE_SHIFT; index++) {
@@ -642,19 +711,31 @@ int zram_init_device(struct zram *zram)
 
 	zram_set_disksize(zram, totalram_pages << PAGE_SHIFT);
 
-	zram->compress_workmem = kzalloc(LZO1X_MEM_COMPRESS, GFP_KERNEL);
-	if (!zram->compress_workmem) {
-		pr_err("Error allocating compressor working memory!\n");
+	zram->num_streams = num_possible_cpus();
+	zram->streams = kcalloc(zram->num_streams, sizeof(*zram->streams),
+				GFP_KERNEL);
+	if (!zram->streams) {
+		zram->num_streams = 0;
+		pr_err("Error allocating compressor streams!\n");
 		ret = -ENOMEM;
 		goto fail_no_table;
 	}
-
-	zram->compress_buffer =
-		(void *)__get_free_pages(GFP_KERNEL | __GFP_ZERO, 1);
-	if (!zram->compress_buffer) {
-		pr_err("Error allocating compressor buffer space\n");
-		ret = -ENOMEM;
-		goto fail_no_table;
+	{
+		unsigned int i;
+		size_t wmem_sz = max_t(size_t, LZO1X_MEM_COMPRESS,
+				       LZ4_MEM_COMPRESS);
+		for (i = 0; i < zram->num_streams; i++) {
+			mutex_init(&zram->streams[i].mutex);
+			zram->streams[i].workmem = kzalloc(wmem_sz, GFP_KERNEL);
+			zram->streams[i].buffer = (void *)__get_free_pages(
+						GFP_KERNEL | __GFP_ZERO, 1);
+			if (!zram->streams[i].workmem ||
+			    !zram->streams[i].buffer) {
+				pr_err("Error allocating stream %u buffers\n", i);
+				ret = -ENOMEM;
+				goto fail_no_table;
+			}
+		}
 	}
 
 	num_pages = zram->disksize >> PAGE_SHIFT;
@@ -715,6 +796,7 @@ static int create_device(struct zram *zram, int device_id)
 	init_rwsem(&zram->lock);
 	init_rwsem(&zram->init_lock);
 	spin_lock_init(&zram->stat64_lock);
+	zram->comp_alg = ZRAM_COMP_ALG_LZ4;
 
 	zram->queue = blk_alloc_queue(GFP_KERNEL);
 	if (!zram->queue) {
