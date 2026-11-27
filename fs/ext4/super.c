@@ -439,7 +439,6 @@ static void ext4_journal_commit_callback(journal_t *journal, transaction_t *txn)
 	int				error = is_journal_aborted(journal);
 	struct ext4_journal_cb_entry	*jce;
 
-	BUG_ON(txn->t_state == T_FINISHED);
 	spin_lock(&sbi->s_md_lock);
 	while (!list_empty(&txn->t_private_list)) {
 		jce = list_entry(txn->t_private_list.next,
