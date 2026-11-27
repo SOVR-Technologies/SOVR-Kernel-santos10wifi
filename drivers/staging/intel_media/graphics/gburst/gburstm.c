@@ -62,6 +62,12 @@
 #include <linux/version.h>
 #include <asm/intel-mid.h>
 #include <linux/proc_fs.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,10,0)
+#ifndef PDE_DATA
+#define PDE_DATA(x) (PDE(x)->data)
+#endif
+#endif
 #include <linux/module.h>
 
 #define GBURST_DEBUG 1
