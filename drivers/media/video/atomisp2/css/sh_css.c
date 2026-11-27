@@ -3811,8 +3811,8 @@ enum sh_css_err sh_css_queue_buffer(
 {
 	enum sh_css_err err = sh_css_success;
 	struct sh_css_pipe *pipe;
-	unsigned int thread_id, i;
-	enum sh_css_buffer_queue_id queue_id;
+	unsigned int thread_id = 0, i;
+	enum sh_css_buffer_queue_id queue_id = 0;
 	struct sh_css_pipeline *pipeline;
 	struct sh_css_pipeline_stage *stage;
 	struct ia_css_i_host_rmgr_vbuf_handle p_vbuf;
@@ -3969,7 +3969,7 @@ sh_css_dequeue_buffer(enum sh_css_pipe_id   pipe,
 			void **buffer)
 {
 	enum sh_css_err err;
-	enum sh_css_buffer_queue_id queue_id;
+	enum sh_css_buffer_queue_id queue_id = 0;
 	hrt_vaddress ddr_buffer_addr;
 	struct sh_css_hmm_buffer ddr_buffer;
 	bool rc;
