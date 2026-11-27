@@ -242,12 +242,15 @@ static enum hrtimer_restart row_idle_hrtimer_fn(struct hrtimer *hr_timer)
 	struct row_data *rd =
 		container_of(read_data, struct row_data, rd_idle_data);
 
-	row_log_rowq(rd, rd->rd_idle_data.idling_queue_idx,
-			 "Performing delayed work");
-	/* Mark idling process as done */
-	rd->row_queues[rd->rd_idle_data.idling_queue_idx].
-			idle_data.begin_idling = false;
-	rd->rd_idle_data.idling_queue_idx = ROWQ_MAX_PRIO;
+	{
+		enum row_queue_prio idx = rd->rd_idle_data.idling_queue_idx;
+		if (idx < ROWQ_MAX_PRIO) {
+			row_log_rowq(rd, idx, "Performing delayed work");
+			/* Mark idling process as done */
+			rd->row_queues[idx].idle_data.begin_idling = false;
+			rd->rd_idle_data.idling_queue_idx = ROWQ_MAX_PRIO;
+		}
+	}
 
 	if (!rd->nr_reqs[READ] && !rd->nr_reqs[WRITE])
 		row_log(rd->dispatch_queue, "No requests in scheduler");
@@ -685,6 +688,7 @@ static void row_exit_queue(struct elevator_queue *e)
 		BUG_ON(!list_empty(&rd->row_queues[i].fifo));
 	if (hrtimer_cancel(&rd->rd_idle_data.hr_timer))
 		pr_err("%s(): idle timer was active!", __func__);
+	cancel_work_sync(&rd->rd_idle_data.idle_work);
 	rd->rd_idle_data.idling_queue_idx = ROWQ_MAX_PRIO;
 	kfree(rd);
 }
@@ -719,7 +723,8 @@ static enum row_queue_prio row_get_queue_prio(struct request *rq,
 	const int data_dir = rq_data_dir(rq);
 	const bool is_sync = rq_is_sync(rq);
 	enum row_queue_prio q_type = ROWQ_MAX_PRIO;
-	int ioprio_class = IOPRIO_PRIO_CLASS(rq->elv.icq->ioc->ioprio);
+	int ioprio_class = (rq->elv.icq && rq->elv.icq->ioc) ?
+		IOPRIO_PRIO_CLASS(rq->elv.icq->ioc->ioprio) : IOPRIO_CLASS_NONE;
 
 	switch (ioprio_class) {
 	case IOPRIO_CLASS_RT:
@@ -729,7 +734,7 @@ static enum row_queue_prio row_get_queue_prio(struct request *rq,
 			q_type = ROWQ_PRIO_HIGH_SWRITE;
 		else {
 			pr_err("%s:%s(): got a simple write from RT_CLASS. How???",
-				rq->rq_disk->disk_name, __func__);
+				(rq->rq_disk ? rq->rq_disk->disk_name : "?"), __func__);
 			q_type = ROWQ_PRIO_REG_WRITE;
 		}
 		break;
@@ -740,7 +745,7 @@ static enum row_queue_prio row_get_queue_prio(struct request *rq,
 			q_type = ROWQ_PRIO_LOW_SWRITE;
 		else {
 			pr_err("%s:%s(): got a simple write from IDLE_CLASS. How???",
-				rq->rq_disk->disk_name, __func__);
+				(rq->rq_disk ? rq->rq_disk->disk_name : "?"), __func__);
 			q_type = ROWQ_PRIO_REG_WRITE;
 		}
 		break;
