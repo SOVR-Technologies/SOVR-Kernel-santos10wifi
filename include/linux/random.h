@@ -70,6 +70,20 @@ void srandom32(u32 seed);
 
 u32 prandom32(struct rnd_state *);
 
+static inline u32 prandom_u32(void)
+{
+	return random32();
+}
+
+/*
+ * Flags for getrandom(2)
+ *
+ * GRND_NONBLOCK	Don't block and return EAGAIN instead
+ * GRND_RANDOM		Use the /dev/random pool instead of /dev/urandom
+ */
+#define GRND_NONBLOCK	0x0001
+#define GRND_RANDOM	0x0002
+
 /*
  * Handle minimum values for seeds
  */
