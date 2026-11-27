@@ -1478,6 +1478,15 @@ endchoice
 
 endif # MODULES
 
+config WQ_POWER_EFFICIENT_DEFAULT
+	bool "Enable workqueue power-efficient mode by default"
+	default n
+	help
+	  Per-cpu workqueues are generally preferred because they show
+	  better performance thanks to cache locality; unfortunately this
+	  comes at the cost of power consumption on mostly idle CPUs.
+	  When enabled, power-efficient workqueues run unbound.
+
 config INIT_ALL_POSSIBLE
 	bool
 	help
