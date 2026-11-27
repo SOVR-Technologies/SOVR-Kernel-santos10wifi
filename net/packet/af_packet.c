@@ -3105,17 +3105,22 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 
 		if (optlen != sizeof(val))
 			return -EINVAL;
-		if (po->rx_ring.pg_vec || po->tx_ring.pg_vec)
-			return -EBUSY;
 		if (copy_from_user(&val, optval, sizeof(val)))
 			return -EFAULT;
+		lock_sock(sk);
+		if (po->rx_ring.pg_vec || po->tx_ring.pg_vec) {
+			release_sock(sk);
+			return -EBUSY;
+		}
 		switch (val) {
 		case TPACKET_V1:
 		case TPACKET_V2:
 		case TPACKET_V3:
 			po->tp_version = val;
+			release_sock(sk);
 			return 0;
 		default:
+			release_sock(sk);
 			return -EINVAL;
 		}
 	}
@@ -3632,6 +3637,14 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
 					po->tp_reserve))
 			goto out;
 		if (unlikely(req->tp_frame_size & (TPACKET_ALIGNMENT - 1)))
+			goto out;
+		if (unlikely(po->tp_version >= TPACKET_V3 &&
+			     (int)(req->tp_block_size -
+				   BLK_PLUS_PRIV(req_u->req3.tp_sizeof_priv)) <= 0))
+			goto out;
+		if (unlikely(po->tp_version >= TPACKET_V3 &&
+			     req_u->req3.tp_sizeof_priv >
+			     req->tp_block_size - BLK_HDR_LEN))
 			goto out;
 
 		rb->frames_per_block = req->tp_block_size/req->tp_frame_size;
