@@ -684,6 +684,10 @@ struct Qdisc *dev_graft_qdisc(struct netdev_queue *dev_queue,
 }
 EXPORT_SYMBOL(dev_graft_qdisc);
 
+#ifdef CONFIG_DEFAULT_FQ_CODEL
+extern struct Qdisc_ops fq_codel_qdisc_ops;
+#endif
+
 static void attach_one_default_qdisc(struct net_device *dev,
 				     struct netdev_queue *dev_queue,
 				     void *_unused)
@@ -691,8 +695,13 @@ static void attach_one_default_qdisc(struct net_device *dev,
 	struct Qdisc *qdisc = &noqueue_qdisc;
 
 	if (dev->tx_queue_len) {
+#ifdef CONFIG_DEFAULT_FQ_CODEL
+		qdisc = qdisc_create_dflt(dev_queue,
+					  &fq_codel_qdisc_ops, TC_H_ROOT);
+#else
 		qdisc = qdisc_create_dflt(dev_queue,
 					  &pfifo_fast_ops, TC_H_ROOT);
+#endif
 		if (!qdisc) {
 			netdev_info(dev, "activation failed\n");
 			return;

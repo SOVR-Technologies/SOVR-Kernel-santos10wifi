@@ -250,6 +250,16 @@ config NET_SCH_QFQ
 
 	  If unsure, say N.
 
+config NET_SCH_FQ_CODEL
+	tristate "Fair Queue Controlled Delay AQM (FQ_CODEL)"
+	help
+	  Say Y here if you want to use the Fair Queue Controlled Delay
+	  active queue management algorithm to eliminate bufferbloat.
+
+config DEFAULT_FQ_CODEL
+	bool "Use FQ_CODEL as default qdisc"
+	depends on NET_SCH_FQ_CODEL=y
+
 config NET_SCH_INGRESS
 	tristate "Ingress Qdisc"
 	depends on NET_CLS_ACT
