@@ -1017,6 +1017,11 @@ int tcp_fragment(struct sock *sk, struct sk_buff *skb, u32 len,
 	if (nsize < 0)
 		nsize = 0;
 
+	if (unlikely((sk->sk_wmem_queued >> 1) > sk->sk_sndbuf &&
+		     skb != tcp_write_queue_head(sk) &&
+		     sk->sk_wmem_queued > 131072))
+		return -ENOMEM;
+
 	if (skb_unclone(skb, GFP_ATOMIC))
 		return -ENOMEM;
 
