@@ -31,6 +31,10 @@
 #include <linux/sched.h>
 #include <asm/elf.h>
 
+int mmap_rnd_bits __read_mostly = 16;
+const int mmap_rnd_bits_min = 8;
+const int mmap_rnd_bits_max = 16;
+
 struct __read_mostly va_alignment va_align = {
 	.flags = -1,
 };
@@ -75,7 +79,7 @@ static unsigned long mmap_rnd(void)
 	*/
 	if (current->flags & PF_RANDOMIZE) {
 		if (mmap_is_ia32())
-			rnd = get_random_int() % (1<<8);
+			rnd = get_random_int() & ((1UL << mmap_rnd_bits) - 1);
 		else
 			rnd = get_random_int() % (1<<28);
 	}
