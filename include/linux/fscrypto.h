@@ -16,7 +16,20 @@
 #include <linux/bio.h>
 #include <linux/dcache.h>
 
+#define FS_KEY_DESCRIPTOR_SIZE		8
 #define FS_KEY_DERIVATION_NONCE_SIZE		16
+
+struct fscrypt_policy {
+	__u8 version;
+	__u8 contents_encryption_mode;
+	__u8 filenames_encryption_mode;
+	__u8 flags;
+	__u8 master_key_descriptor[FS_KEY_DESCRIPTOR_SIZE];
+} __packed;
+
+#define FS_IOC_SET_ENCRYPTION_POLICY	_IOR('f', 19, struct fscrypt_policy)
+#define FS_IOC_GET_ENCRYPTION_PWSALT	_IOW('f', 20, __u8[16])
+#define FS_IOC_GET_ENCRYPTION_POLICY	_IOW('f', 21, struct fscrypt_policy)
 #define FS_ENCRYPTION_CONTEXT_FORMAT_V1		1
 
 #define FS_POLICY_FLAGS_PAD_4		0x00
@@ -185,9 +198,6 @@ struct fscrypt_operations {
 
 static inline bool fscrypt_dummy_context_enabled(struct inode *inode)
 {
-	if (inode->i_sb->s_cop->dummy_context &&
-				inode->i_sb->s_cop->dummy_context(inode))
-		return true;
 	return false;
 }
 
@@ -385,8 +395,6 @@ static inline int fscrypt_notsupp_setup_filename(struct inode *dir,
 			const struct qstr *iname,
 			int lookup, struct fscrypt_name *fname)
 {
-	if (dir->i_sb->s_cop->is_encrypted(dir))
-		return -EOPNOTSUPP;
 
 	memset(fname, 0, sizeof(struct fscrypt_name));
 	fname->usr_fname = iname;
