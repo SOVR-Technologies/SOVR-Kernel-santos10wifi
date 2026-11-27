@@ -50,19 +50,27 @@ tcpmss_mangle_packet(struct sk_buff *skb,
 		     unsigned int minlen)
 {
 	struct tcphdr *tcph;
-	unsigned int tcplen, i;
+	unsigned int tcplen, tcp_hdrlen, i;
 	__be16 oldval;
 	u16 newmss;
 	u8 *opt;
+
+	/* Fragment or malformed offset without TCP header */
+	if (tcphoff >= skb->len)
+		return -1;
 
 	if (!skb_make_writable(skb, skb->len))
 		return -1;
 
 	tcplen = skb->len - tcphoff;
-	tcph = (struct tcphdr *)(skb_network_header(skb) + tcphoff);
+	if (tcplen < sizeof(struct tcphdr))
+		return -1;
 
-	/* Header cannot be larger than the packet */
-	if (tcplen < tcph->doff*4)
+	tcph = (struct tcphdr *)(skb_network_header(skb) + tcphoff);
+	tcp_hdrlen = tcph->doff * 4;
+
+	/* Header cannot be larger than the packet or smaller than TCP header */
+	if (tcplen < tcp_hdrlen || tcp_hdrlen < sizeof(struct tcphdr))
 		return -1;
 
 	if (info->mss == XT_TCPMSS_CLAMP_PMTU) {

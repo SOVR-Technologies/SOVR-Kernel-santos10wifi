@@ -4893,6 +4893,10 @@ static void tcp_collapse_ofo_queue(struct sock *sk)
 	if (skb == NULL)
 		return;
 
+	/* CVE-2018-5390 (SegmentSmack): avoid O(N^2) collapse on huge OOO queues */
+	if (skb_queue_len(&tp->out_of_order_queue) > 128)
+		return;
+
 	start = TCP_SKB_CB(skb)->seq;
 	end = TCP_SKB_CB(skb)->end_seq;
 	head = skb;
