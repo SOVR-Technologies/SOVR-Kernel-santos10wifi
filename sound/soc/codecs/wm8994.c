@@ -13,6 +13,8 @@
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
 #include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/pm.h>
@@ -969,6 +971,206 @@ static int vmid_event(struct snd_soc_dapm_widget *w,
 
 	return 0;
 }
+
+/* SOVR Wolfson WM1811 / WM8994 Audiophile Sound Engine */
+static struct snd_soc_codec *sovr_wm8994_codec;
+static struct kobject *sovr_sound_kobj;
+static int sovr_dac_osr128 = 1;
+static int sovr_adc_osr128 = 1;
+static int sovr_dac_direct = 1;
+static int sovr_fll_tuning = 1;
+static int sovr_hp_gain_db;
+static int sovr_hp_applied_db;
+static int sovr_eq_enable;
+static int sovr_eq_gains[5];
+static int sovr_mono_downmix;
+
+static void wm8994_update_class_w(struct snd_soc_codec *codec);
+
+static void sovr_wm8994_apply(struct snd_soc_codec *codec)
+{
+	u16 eq1, eq2;
+
+	if (!codec)
+		return;
+
+	pm_runtime_get_sync(codec->dev);
+
+	snd_soc_update_bits(codec, WM8994_OVERSAMPLING,
+			    WM8994_DAC_OSR128 | WM8994_ADC_OSR128,
+			    (sovr_dac_osr128 ? WM8994_DAC_OSR128 : 0) |
+			    (sovr_adc_osr128 ? WM8994_ADC_OSR128 : 0));
+
+	if (sovr_dac_direct) {
+		snd_soc_update_bits(codec, WM8994_OUTPUT_MIXER_1,
+				    WM8994_DAC1L_TO_HPOUT1L,
+				    WM8994_DAC1L_TO_HPOUT1L);
+		snd_soc_update_bits(codec, WM8994_OUTPUT_MIXER_2,
+				    WM8994_DAC1R_TO_HPOUT1R,
+				    WM8994_DAC1R_TO_HPOUT1R);
+		wm8994_update_class_w(codec);
+	}
+
+	if (sovr_fll_tuning) {
+		snd_soc_update_bits(codec, WM8994_FLL1_CONTROL_5,
+				    WM8994_FLL1_LOOP_GAIN_MASK, 0x5);
+	}
+
+	snd_soc_update_bits(codec, WM8994_AIF1_DAC1_FILTERS_1,
+			    WM8994_AIF1DAC1_MONO,
+			    sovr_mono_downmix ? WM8994_AIF1DAC1_MONO : 0);
+
+	eq1 = (((u16)(sovr_eq_gains[0] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B1_GAIN_SHIFT) |
+	      (((u16)(sovr_eq_gains[1] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B2_GAIN_SHIFT) |
+	      (((u16)(sovr_eq_gains[2] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B3_GAIN_SHIFT) |
+	      (sovr_eq_enable ? WM8994_AIF1DAC1_EQ_ENA : 0);
+	eq2 = (((u16)(sovr_eq_gains[3] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B4_GAIN_SHIFT) |
+	      (((u16)(sovr_eq_gains[4] + 12) & 0x1F) << WM8994_AIF1DAC1_EQ_B5_GAIN_SHIFT);
+
+	if (sovr_eq_enable) {
+		snd_soc_update_bits(codec, WM8994_AIF1_DAC1_EQ_GAINS_2,
+				    WM8994_AIF1DAC1_EQ_B4_GAIN_MASK |
+				    WM8994_AIF1DAC1_EQ_B5_GAIN_MASK, eq2);
+		snd_soc_update_bits(codec, WM8994_AIF1_DAC1_EQ_GAINS_1,
+				    WM8994_AIF1DAC1_EQ_B1_GAIN_MASK |
+				    WM8994_AIF1DAC1_EQ_B2_GAIN_MASK |
+				    WM8994_AIF1DAC1_EQ_B3_GAIN_MASK |
+				    WM8994_AIF1DAC1_EQ_ENA, eq1);
+	} else {
+		snd_soc_update_bits(codec, WM8994_AIF1_DAC1_EQ_GAINS_1,
+				    WM8994_AIF1DAC1_EQ_ENA, 0);
+	}
+
+	if (sovr_hp_gain_db != sovr_hp_applied_db) {
+		int delta = sovr_hp_gain_db - sovr_hp_applied_db;
+		int vl = snd_soc_read(codec, WM8994_LEFT_OUTPUT_VOLUME);
+		int vr = snd_soc_read(codec, WM8994_RIGHT_OUTPUT_VOLUME);
+		if (vl >= 0 && vr >= 0) {
+			int nl = clamp_t(int, (vl & WM8994_HPOUT1L_VOL_MASK) + delta, 0, 63);
+			int nr = clamp_t(int, (vr & WM8994_HPOUT1R_VOL_MASK) + delta, 0, 63);
+			snd_soc_update_bits(codec, WM8994_LEFT_OUTPUT_VOLUME,
+					    WM8994_HPOUT1L_VOL_MASK | WM8994_HPOUT1_VU,
+					    nl | WM8994_HPOUT1_VU);
+			snd_soc_update_bits(codec, WM8994_RIGHT_OUTPUT_VOLUME,
+					    WM8994_HPOUT1R_VOL_MASK | WM8994_HPOUT1_VU,
+					    nr | WM8994_HPOUT1_VU);
+			sovr_hp_applied_db = sovr_hp_gain_db;
+		}
+	}
+
+	pm_runtime_put(codec->dev);
+}
+
+static ssize_t sovr_bool_show(struct kobject *kobj,
+			      struct kobj_attribute *attr, char *buf, int val)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
+}
+
+#define SOVR_BOOL_ATTR(_name, _var) \
+static ssize_t _name##_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf) \
+{ return sovr_bool_show(kobj, attr, buf, _var); } \
+static ssize_t _name##_store(struct kobject *kobj, struct kobj_attribute *attr, const char *buf, size_t count) \
+{ unsigned long v; if (kstrtoul(buf, 10, &v)) return -EINVAL; _var = v ? 1 : 0; sovr_wm8994_apply(sovr_wm8994_codec); return count; } \
+static struct kobj_attribute _name##_attr = __ATTR(_name, 0644, _name##_show, _name##_store)
+
+SOVR_BOOL_ATTR(dac_osr128, sovr_dac_osr128);
+SOVR_BOOL_ATTR(adc_osr128, sovr_adc_osr128);
+SOVR_BOOL_ATTR(dac_direct, sovr_dac_direct);
+SOVR_BOOL_ATTR(fll_tuning, sovr_fll_tuning);
+SOVR_BOOL_ATTR(eq_enable, sovr_eq_enable);
+SOVR_BOOL_ATTR(mono_downmix, sovr_mono_downmix);
+
+static ssize_t headphone_gain_db_show(struct kobject *kobj,
+				    struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", sovr_hp_gain_db);
+}
+
+static ssize_t headphone_gain_db_store(struct kobject *kobj,
+				     struct kobj_attribute *attr,
+				     const char *buf, size_t count)
+{
+	long v;
+	if (kstrtol(buf, 10, &v) || v < -12 || v > 6)
+		return -EINVAL;
+	sovr_hp_gain_db = (int)v;
+	sovr_wm8994_apply(sovr_wm8994_codec);
+	return count;
+}
+static struct kobj_attribute headphone_gain_db_attr =
+	__ATTR(headphone_gain_db, 0644, headphone_gain_db_show, headphone_gain_db_store);
+
+static ssize_t eq_gains_show(struct kobject *kobj,
+			     struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d %d %d %d %d\n",
+			 sovr_eq_gains[0], sovr_eq_gains[1], sovr_eq_gains[2],
+			 sovr_eq_gains[3], sovr_eq_gains[4]);
+}
+
+static ssize_t eq_gains_store(struct kobject *kobj,
+			      struct kobj_attribute *attr,
+			      const char *buf, size_t count)
+{
+	int g[5], i;
+	if (sscanf(buf, "%d %d %d %d %d", &g[0], &g[1], &g[2], &g[3], &g[4]) != 5)
+		return -EINVAL;
+	for (i = 0; i < 5; i++)
+		sovr_eq_gains[i] = clamp_t(int, g[i], -12, 12);
+	sovr_wm8994_apply(sovr_wm8994_codec);
+	return count;
+}
+static struct kobj_attribute eq_gains_attr =
+	__ATTR(eq_gains, 0644, eq_gains_show, eq_gains_store);
+
+static ssize_t status_show(struct kobject *kobj,
+			   struct kobj_attribute *attr, char *buf)
+{
+	struct snd_soc_codec *codec = sovr_wm8994_codec;
+	int osr, mix1, mix2, fll5, hpl, hpr, eq1, flt1;
+
+	if (!codec)
+		return scnprintf(buf, PAGE_SIZE, "offline\n");
+
+	pm_runtime_get_sync(codec->dev);
+	osr = snd_soc_read(codec, WM8994_OVERSAMPLING);
+	mix1 = snd_soc_read(codec, WM8994_OUTPUT_MIXER_1);
+	mix2 = snd_soc_read(codec, WM8994_OUTPUT_MIXER_2);
+	fll5 = snd_soc_read(codec, WM8994_FLL1_CONTROL_5);
+	hpl = snd_soc_read(codec, WM8994_LEFT_OUTPUT_VOLUME);
+	hpr = snd_soc_read(codec, WM8994_RIGHT_OUTPUT_VOLUME);
+	eq1 = snd_soc_read(codec, WM8994_AIF1_DAC1_EQ_GAINS_1);
+	flt1 = snd_soc_read(codec, WM8994_AIF1_DAC1_FILTERS_1);
+	pm_runtime_put(codec->dev);
+
+	return scnprintf(buf, PAGE_SIZE,
+			 "OSR=0x%04x (DAC128=%d ADC128=%d) "
+			 "MIX1=0x%04x MIX2=0x%04x (DAC_Direct=%d) "
+			 "FLL1_CTRL5=0x%04x HPL=0x%04x HPR=0x%04x "
+			 "EQ1=0x%04x FLT1=0x%04x\n",
+			 osr, !!(osr & WM8994_DAC_OSR128), !!(osr & WM8994_ADC_OSR128),
+			 mix1, mix2, !!((mix1 & WM8994_DAC1L_TO_HPOUT1L) && (mix2 & WM8994_DAC1R_TO_HPOUT1R)),
+			 fll5, hpl, hpr, eq1, flt1);
+}
+static struct kobj_attribute status_attr = __ATTR_RO(status);
+
+static struct attribute *sovr_sound_attrs[] = {
+	&dac_osr128_attr.attr,
+	&adc_osr128_attr.attr,
+	&dac_direct_attr.attr,
+	&fll_tuning_attr.attr,
+	&headphone_gain_db_attr.attr,
+	&eq_enable_attr.attr,
+	&eq_gains_attr.attr,
+	&mono_downmix_attr.attr,
+	&status_attr.attr,
+	NULL,
+};
+
+static struct attribute_group sovr_sound_attr_group = {
+	.attrs = sovr_sound_attrs,
+};
 
 static void wm8994_update_class_w(struct snd_soc_codec *codec)
 {
@@ -2221,9 +2423,11 @@ static int _wm8994_set_fll(struct snd_soc_codec *codec, int id, int src,
 
 	snd_soc_update_bits(codec, WM8994_FLL1_CONTROL_5 + reg_offset,
 			    WM8994_FLL1_REFCLK_DIV_MASK |
-			    WM8994_FLL1_REFCLK_SRC_MASK,
+			    WM8994_FLL1_REFCLK_SRC_MASK |
+			    (sovr_fll_tuning ? WM8994_FLL1_LOOP_GAIN_MASK : 0),
 			    (fll.clk_ref_div << WM8994_FLL1_REFCLK_DIV_SHIFT) |
-			    (src - 1));
+			    (src - 1) |
+			    (sovr_fll_tuning ? 0x5 : 0));
 
 	/* Clear any pending completion from a previous failure */
 	try_wait_for_completion(&wm8994->fll_locked[id]);
@@ -2389,6 +2593,7 @@ static int wm8994_set_bias_level(struct snd_soc_codec *codec,
 
 	switch (level) {
 	case SND_SOC_BIAS_ON:
+		sovr_wm8994_apply(codec);
 		break;
 
 	case SND_SOC_BIAS_PREPARE:
@@ -2830,6 +3035,8 @@ static int wm8994_hw_params(struct snd_pcm_substream *substream,
 			break;
 		}
 	}
+
+	sovr_wm8994_apply(codec);
 
 	return 0;
 }
@@ -4169,6 +4376,16 @@ static int wm8994_codec_probe(struct snd_soc_codec *codec)
 		break;
 	}
 
+	sovr_wm8994_codec = codec;
+	sovr_wm8994_apply(codec);
+	sovr_sound_kobj = kobject_create_and_add("sovr_sound", kernel_kobj);
+	if (sovr_sound_kobj) {
+		if (sysfs_create_group(sovr_sound_kobj, &sovr_sound_attr_group)) {
+			kobject_put(sovr_sound_kobj);
+			sovr_sound_kobj = NULL;
+		}
+	}
+
 	return 0;
 
 err_irq:
@@ -4196,6 +4413,13 @@ static int  wm8994_codec_remove(struct snd_soc_codec *codec)
 	struct wm8994_priv *wm8994 = snd_soc_codec_get_drvdata(codec);
 	struct wm8994 *control = wm8994->wm8994;
 	int i;
+
+	sovr_wm8994_codec = NULL;
+	if (sovr_sound_kobj) {
+		sysfs_remove_group(sovr_sound_kobj, &sovr_sound_attr_group);
+		kobject_put(sovr_sound_kobj);
+		sovr_sound_kobj = NULL;
+	}
 
 	wm8994_set_bias_level(codec, SND_SOC_BIAS_OFF);
 
