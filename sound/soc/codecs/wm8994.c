@@ -1011,10 +1011,9 @@ static void sovr_wm8994_apply(struct snd_soc_codec *codec)
 		wm8994_update_class_w(codec);
 	}
 
-	if (sovr_fll_tuning) {
-		snd_soc_update_bits(codec, WM8994_FLL1_CONTROL_5,
-				    WM8994_FLL1_LOOP_GAIN_MASK, 0x5);
-	}
+	snd_soc_update_bits(codec, WM8994_FLL1_CONTROL_4,
+			    WM8994_FLL1_LOOP_GAIN_MASK,
+			    sovr_fll_tuning ? 0x5 : 0x0);
 
 	snd_soc_update_bits(codec, WM8994_AIF1_DAC1_FILTERS_1,
 			    WM8994_AIF1DAC1_MONO,
@@ -1128,7 +1127,7 @@ static ssize_t status_show(struct kobject *kobj,
 			   struct kobj_attribute *attr, char *buf)
 {
 	struct snd_soc_codec *codec = sovr_wm8994_codec;
-	int osr, mix1, mix2, fll5, hpl, hpr, eq1, flt1;
+	int osr, mix1, mix2, fll4, fll5, hpl, hpr, eq1, flt1;
 
 	if (!codec)
 		return scnprintf(buf, PAGE_SIZE, "offline\n");
@@ -1137,6 +1136,7 @@ static ssize_t status_show(struct kobject *kobj,
 	osr = snd_soc_read(codec, WM8994_OVERSAMPLING);
 	mix1 = snd_soc_read(codec, WM8994_OUTPUT_MIXER_1);
 	mix2 = snd_soc_read(codec, WM8994_OUTPUT_MIXER_2);
+	fll4 = snd_soc_read(codec, WM8994_FLL1_CONTROL_4);
 	fll5 = snd_soc_read(codec, WM8994_FLL1_CONTROL_5);
 	hpl = snd_soc_read(codec, WM8994_LEFT_OUTPUT_VOLUME);
 	hpr = snd_soc_read(codec, WM8994_RIGHT_OUTPUT_VOLUME);
@@ -1147,11 +1147,11 @@ static ssize_t status_show(struct kobject *kobj,
 	return scnprintf(buf, PAGE_SIZE,
 			 "OSR=0x%04x (DAC128=%d ADC128=%d) "
 			 "MIX1=0x%04x MIX2=0x%04x (DAC_Direct=%d) "
-			 "FLL1_CTRL5=0x%04x HPL=0x%04x HPR=0x%04x "
+			 "FLL1_CTRL4=0x%04x FLL1_CTRL5=0x%04x HPL=0x%04x HPR=0x%04x "
 			 "EQ1=0x%04x FLT1=0x%04x\n",
 			 osr, !!(osr & WM8994_DAC_OSR128), !!(osr & WM8994_ADC_OSR128),
 			 mix1, mix2, !!((mix1 & WM8994_DAC1L_TO_HPOUT1L) && (mix2 & WM8994_DAC1R_TO_HPOUT1R)),
-			 fll5, hpl, hpr, eq1, flt1);
+			 fll4, fll5, hpl, hpr, eq1, flt1);
 }
 static struct kobj_attribute status_attr = __ATTR_RO(status);
 
@@ -2418,16 +2418,15 @@ static int _wm8994_set_fll(struct snd_soc_codec *codec, int id, int src,
 			    WM8994_FLL1_K_MASK, fll.k);
 
 	snd_soc_update_bits(codec, WM8994_FLL1_CONTROL_4 + reg_offset,
-			    WM8994_FLL1_N_MASK,
-				    fll.n << WM8994_FLL1_N_SHIFT);
+			    WM8994_FLL1_N_MASK | WM8994_FLL1_LOOP_GAIN_MASK,
+			    (fll.n << WM8994_FLL1_N_SHIFT) |
+			    (sovr_fll_tuning ? 0x5 : 0x0));
 
 	snd_soc_update_bits(codec, WM8994_FLL1_CONTROL_5 + reg_offset,
 			    WM8994_FLL1_REFCLK_DIV_MASK |
-			    WM8994_FLL1_REFCLK_SRC_MASK |
-			    (sovr_fll_tuning ? WM8994_FLL1_LOOP_GAIN_MASK : 0),
+			    WM8994_FLL1_REFCLK_SRC_MASK,
 			    (fll.clk_ref_div << WM8994_FLL1_REFCLK_DIV_SHIFT) |
-			    (src - 1) |
-			    (sovr_fll_tuning ? 0x5 : 0));
+			    (src - 1));
 
 	/* Clear any pending completion from a previous failure */
 	try_wait_for_completion(&wm8994->fll_locked[id]);
