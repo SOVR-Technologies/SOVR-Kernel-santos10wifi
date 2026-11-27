@@ -312,7 +312,9 @@ static void row_add_request(struct request_queue *q,
 	s64 diff_ms;
 	unsigned long bv_page_flags = 0;
 
-	if (rq->bio && rq->bio->bi_io_vec && rq->bio->bi_io_vec->bv_page)
+	if (rq->bio && !(rq->cmd_flags & (REQ_DISCARD | REQ_FLUSH)) &&
+	    rq->bio->bi_vcnt > 0 && rq->bio->bi_io_vec &&
+	    rq->bio->bi_io_vec->bv_page)
 		bv_page_flags = rq->bio->bi_io_vec->bv_page->flags;
 
 	list_add_tail(&rq->queuelist, &rqueue->fifo);
@@ -899,8 +901,7 @@ static struct elevator_type iosched_row = {
 		.elevator_merge_req_fn		= row_merged_requests,
 		.elevator_dispatch_fn		= row_dispatch_requests,
 		.elevator_add_req_fn		= row_add_request,
-		.elevator_former_req_fn		= elv_rb_former_request,
-		.elevator_latter_req_fn		= elv_rb_latter_request,
+
 		.elevator_set_req_fn		= row_set_request,
 		.elevator_init_fn		= row_init_queue,
 		.elevator_exit_fn		= row_exit_queue,
