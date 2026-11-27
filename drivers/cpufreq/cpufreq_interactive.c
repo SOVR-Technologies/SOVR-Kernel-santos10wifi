@@ -929,7 +929,7 @@ static int cpufreq_governor_interactive(struct cpufreq_policy *policy,
 			hispeed_freq = policy->max;
 
 		if (!touchboost_freq)
-			touchboost_freq = policy->max;
+			touchboost_freq = (policy->max > 1333000) ? 1333000 : policy->max;
 		/*
 		 * Do not register the idle hook and create sysfs
 		 * entries if we have already done so.

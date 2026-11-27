@@ -987,6 +987,11 @@ static int sovr_mono_downmix;
 static int sovr_dac_drc_disable = 1;
 static int sovr_noise_gate_disable = 1;
 static int sovr_eq_headroom_applied;
+static int sovr_3d_enable;
+static int sovr_3d_gain;
+static int sovr_spk_boost;
+static int sovr_spk_boost_applied;
+static int sovr_adc_hpf = 1;
 
 static void wm8994_update_class_w(struct snd_soc_codec *codec);
 
@@ -1022,6 +1027,34 @@ static void sovr_wm8994_apply(struct snd_soc_codec *codec)
 	snd_soc_update_bits(codec, WM8994_AIF1_DAC1_FILTERS_1,
 			    WM8994_AIF1DAC1_MONO,
 			    sovr_mono_downmix ? WM8994_AIF1DAC1_MONO : 0);
+
+	if (sovr_3d_enable)
+		snd_soc_update_bits(codec, WM8994_AIF1_DAC1_FILTERS_2,
+				    WM8994_AIF1DAC1_3D_ENA | WM8994_AIF1DAC1_3D_GAIN_MASK,
+				    WM8994_AIF1DAC1_3D_ENA |
+				    (((sovr_3d_gain & 0xF) << 10) |
+				     (1 << WM8994_AIF1DAC1_3D_GAIN_SHIFT)));
+	else
+		snd_soc_update_bits(codec, WM8994_AIF1_DAC1_FILTERS_2,
+				    WM8994_AIF1DAC1_3D_ENA, 0);
+
+	if (sovr_spk_boost > 0) {
+		snd_soc_update_bits(codec, WM8994_CLASSD,
+				    WM8994_SPKOUTL_BOOST_MASK | WM8994_SPKOUTR_BOOST_MASK,
+				    ((sovr_spk_boost & 0x7) << WM8994_SPKOUTL_BOOST_SHIFT) |
+				    ((sovr_spk_boost & 0x7) << WM8994_SPKOUTR_BOOST_SHIFT));
+		sovr_spk_boost_applied = 1;
+	} else if (sovr_spk_boost_applied) {
+		snd_soc_update_bits(codec, WM8994_CLASSD,
+				    WM8994_SPKOUTL_BOOST_MASK | WM8994_SPKOUTR_BOOST_MASK,
+				    0);
+		sovr_spk_boost_applied = 0;
+	}
+
+	snd_soc_update_bits(codec, WM8994_AIF1_ADC1_FILTERS,
+			    WM8994_AIF1ADC1L_HPF | WM8994_AIF1ADC1R_HPF |
+			    WM8994_AIF1ADC1_HPF_CUT_MASK,
+			    sovr_adc_hpf ? (WM8994_AIF1ADC1L_HPF | WM8994_AIF1ADC1R_HPF) : 0);
 
 	if (sovr_dac_drc_disable)
 		snd_soc_update_bits(codec, WM8994_AIF1_DRC1_1,
@@ -1118,6 +1151,48 @@ SOVR_BOOL_ATTR(eq_enable, sovr_eq_enable);
 SOVR_BOOL_ATTR(mono_downmix, sovr_mono_downmix);
 SOVR_BOOL_ATTR(dac_drc_disable, sovr_dac_drc_disable);
 SOVR_BOOL_ATTR(noise_gate_disable, sovr_noise_gate_disable);
+SOVR_BOOL_ATTR(stereo_3d_enable, sovr_3d_enable);
+SOVR_BOOL_ATTR(adc_hpf_enable, sovr_adc_hpf);
+
+static ssize_t stereo_3d_gain_show(struct kobject *kobj,
+				   struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", sovr_3d_gain);
+}
+
+static ssize_t stereo_3d_gain_store(struct kobject *kobj,
+				    struct kobj_attribute *attr,
+				    const char *buf, size_t count)
+{
+	long v;
+	if (kstrtol(buf, 10, &v) || v < 0 || v > 15)
+		return -EINVAL;
+	sovr_3d_gain = (int)v;
+	sovr_wm8994_apply(sovr_wm8994_codec);
+	return count;
+}
+static struct kobj_attribute stereo_3d_gain_attr =
+	__ATTR(stereo_3d_gain, 0644, stereo_3d_gain_show, stereo_3d_gain_store);
+
+static ssize_t speaker_boost_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", sovr_spk_boost);
+}
+
+static ssize_t speaker_boost_store(struct kobject *kobj,
+				   struct kobj_attribute *attr,
+				   const char *buf, size_t count)
+{
+	long v;
+	if (kstrtol(buf, 10, &v) || v < 0 || v > 6)
+		return -EINVAL;
+	sovr_spk_boost = (int)v;
+	sovr_wm8994_apply(sovr_wm8994_codec);
+	return count;
+}
+static struct kobj_attribute speaker_boost_attr =
+	__ATTR(speaker_boost, 0644, speaker_boost_show, speaker_boost_store);
 
 static ssize_t headphone_gain_db_show(struct kobject *kobj,
 				    struct kobj_attribute *attr, char *buf)
@@ -1167,6 +1242,7 @@ static ssize_t status_show(struct kobject *kobj,
 {
 	struct snd_soc_codec *codec = sovr_wm8994_codec;
 	int osr, mix1, mix2, fll4, fll5, hpl, hpr, eq1, flt1, drc1, ng1, dac1l;
+	int flt2, classd, adc1f;
 
 	if (!codec)
 		return scnprintf(buf, PAGE_SIZE, "offline\n");
@@ -1184,16 +1260,21 @@ static ssize_t status_show(struct kobject *kobj,
 	drc1 = snd_soc_read(codec, WM8994_AIF1_DRC1_1);
 	ng1 = snd_soc_read(codec, WM8958_AIF1_DAC1_NOISE_GATE);
 	dac1l = snd_soc_read(codec, WM8994_AIF1_DAC1_LEFT_VOLUME);
+	flt2 = snd_soc_read(codec, WM8994_AIF1_DAC1_FILTERS_2);
+	classd = snd_soc_read(codec, WM8994_CLASSD);
+	adc1f = snd_soc_read(codec, WM8994_AIF1_ADC1_FILTERS);
 	pm_runtime_put(codec->dev);
 
 	return scnprintf(buf, PAGE_SIZE,
 			 "OSR=0x%04x (DAC128=%d ADC128=%d) "
 			 "MIX1=0x%04x MIX2=0x%04x (DAC_Direct=%d) "
 			 "FLL1_CTRL4=0x%04x FLL1_CTRL5=0x%04x HPL=0x%04x HPR=0x%04x "
-			 "EQ1=0x%04x FLT1=0x%04x DRC1=0x%04x NG1=0x%04x DAC1L=0x%04x\n",
+			 "EQ1=0x%04x FLT1=0x%04x DRC1=0x%04x NG1=0x%04x DAC1L=0x%04x "
+			 "FLT2=0x%04x CLASSD=0x%04x ADC1F=0x%04x\n",
 			 osr, !!(osr & WM8994_DAC_OSR128), !!(osr & WM8994_ADC_OSR128),
 			 mix1, mix2, !!((mix1 & WM8994_DAC1L_TO_HPOUT1L) && (mix2 & WM8994_DAC1R_TO_HPOUT1R)),
-			 fll4, fll5, hpl, hpr, eq1, flt1, drc1, ng1, dac1l);
+			 fll4, fll5, hpl, hpr, eq1, flt1, drc1, ng1, dac1l,
+			 flt2, classd, adc1f);
 }
 static struct kobj_attribute status_attr = __ATTR_RO(status);
 
@@ -1208,6 +1289,10 @@ static struct attribute *sovr_sound_attrs[] = {
 	&mono_downmix_attr.attr,
 	&dac_drc_disable_attr.attr,
 	&noise_gate_disable_attr.attr,
+	&stereo_3d_enable_attr.attr,
+	&stereo_3d_gain_attr.attr,
+	&speaker_boost_attr.attr,
+	&adc_hpf_enable_attr.attr,
 	&status_attr.attr,
 	NULL,
 };
