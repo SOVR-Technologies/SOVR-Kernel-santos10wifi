@@ -525,7 +525,8 @@ static int raw_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 			free = 1;
 	}
 
-	hdrincl = ACCESS_ONCE(inet->hdrincl);
+	hdrincl = inet->hdrincl;
+	barrier();
 	saddr = ipc.addr;
 	ipc.addr = daddr;
 
