@@ -3137,11 +3137,15 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 
 		if (optlen != sizeof(val))
 			return -EINVAL;
-		if (po->rx_ring.pg_vec || po->tx_ring.pg_vec)
-			return -EBUSY;
 		if (copy_from_user(&val, optval, sizeof(val)))
 			return -EFAULT;
+		lock_sock(sk);
+		if (po->rx_ring.pg_vec || po->tx_ring.pg_vec) {
+			release_sock(sk);
+			return -EBUSY;
+		}
 		po->tp_reserve = val;
+		release_sock(sk);
 		return 0;
 	}
 	case PACKET_LOSS:
@@ -3150,11 +3154,15 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 
 		if (optlen != sizeof(val))
 			return -EINVAL;
-		if (po->rx_ring.pg_vec || po->tx_ring.pg_vec)
-			return -EBUSY;
 		if (copy_from_user(&val, optval, sizeof(val)))
 			return -EFAULT;
+		lock_sock(sk);
+		if (po->rx_ring.pg_vec || po->tx_ring.pg_vec) {
+			release_sock(sk);
+			return -EBUSY;
+		}
 		po->tp_loss = !!val;
+		release_sock(sk);
 		return 0;
 	}
 	case PACKET_AUXDATA:

@@ -1935,12 +1935,19 @@ fail:
 	return NULL;
 }
 
-static inline int l2cap_get_conf_opt(void **ptr, int *type, int *olen, unsigned long *val)
+static inline int l2cap_get_conf_opt(void **ptr, int *type, int *olen,
+				     unsigned long *val, int max_len)
 {
 	struct l2cap_conf_opt *opt = *ptr;
 	int len;
 
+	if (max_len < L2CAP_CONF_OPT_SIZE)
+		return -EPROTO;
+
 	len = L2CAP_CONF_OPT_SIZE + opt->len;
+	if (len > max_len)
+		return -EPROTO;
+
 	*ptr += len;
 
 	*type = opt->type;
@@ -2226,7 +2233,7 @@ static int l2cap_parse_conf_req(struct l2cap_chan *chan, void *data)
 	void *ptr = rsp->data;
 	void *req = chan->conf_req;
 	int len = chan->conf_len;
-	int type, hint, olen;
+	int type, hint, olen, opt_len;
 	unsigned long val;
 	struct l2cap_conf_rfc rfc = { .mode = L2CAP_MODE_BASIC };
 	struct l2cap_conf_efs efs;
@@ -2238,7 +2245,10 @@ static int l2cap_parse_conf_req(struct l2cap_chan *chan, void *data)
 	BT_DBG("chan %p", chan);
 
 	while (len >= L2CAP_CONF_OPT_SIZE) {
-		len -= l2cap_get_conf_opt(&req, &type, &olen, &val);
+		opt_len = l2cap_get_conf_opt(&req, &type, &olen, &val, len);
+		if (opt_len < 0)
+			return -ECONNREFUSED;
+		len -= opt_len;
 
 		hint  = type & L2CAP_CONF_HINT;
 		type &= L2CAP_CONF_MASK;
@@ -2446,7 +2456,7 @@ static int l2cap_parse_conf_rsp(struct l2cap_chan *chan, void *rsp, int len,
 	struct l2cap_conf_req *req = data;
 	void *ptr = req->data;
 	void *endptr = data + size;
-	int type, olen;
+	int type, olen, opt_len;
 	unsigned long val;
 	struct l2cap_conf_rfc rfc = { .mode = L2CAP_MODE_BASIC };
 	struct l2cap_conf_efs efs;
@@ -2457,7 +2467,10 @@ static int l2cap_parse_conf_rsp(struct l2cap_chan *chan, void *rsp, int len,
 		return -ECONNREFUSED;
 
 	while (len >= L2CAP_CONF_OPT_SIZE) {
-		len -= l2cap_get_conf_opt(&rsp, &type, &olen, &val);
+		opt_len = l2cap_get_conf_opt(&rsp, &type, &olen, &val, len);
+		if (opt_len < 0)
+			return -ECONNREFUSED;
+		len -= opt_len;
 
 		switch (type) {
 		case L2CAP_CONF_MTU:
@@ -2592,7 +2605,7 @@ void __l2cap_connect_rsp_defer(struct l2cap_chan *chan)
 
 static void l2cap_conf_rfc_get(struct l2cap_chan *chan, void *rsp, int len)
 {
-	int type, olen;
+	int type, olen, opt_len;
 	unsigned long val;
 	struct l2cap_conf_rfc rfc;
 
@@ -2602,7 +2615,10 @@ static void l2cap_conf_rfc_get(struct l2cap_chan *chan, void *rsp, int len)
 		return;
 
 	while (len >= L2CAP_CONF_OPT_SIZE) {
-		len -= l2cap_get_conf_opt(&rsp, &type, &olen, &val);
+		opt_len = l2cap_get_conf_opt(&rsp, &type, &olen, &val, len);
+		if (opt_len < 0)
+			break;
+		len -= opt_len;
 
 		if (type != L2CAP_CONF_RFC)
 			continue;
