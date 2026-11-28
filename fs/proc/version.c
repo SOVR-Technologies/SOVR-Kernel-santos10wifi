@@ -4,12 +4,13 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/utsname.h>
+#include <generated/compile.h>
 
 static int version_proc_show(struct seq_file *m, void *v)
 {
-	seq_printf(m, linux_proc_banner,
+	seq_printf(m, "%s version SOVR-v4.3-3.4.113 (Build) (%s) %s\n",
 		utsname()->sysname,
-		utsname()->release,
+		LINUX_COMPILER,
 		utsname()->version);
 	return 0;
 }
