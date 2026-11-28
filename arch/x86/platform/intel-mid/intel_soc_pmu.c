@@ -906,9 +906,13 @@ int verify_stack_ok(unsigned int *good_ebp, unsigned int *_ebp)
 
 size_t backtrace_safe(void **array, size_t max_size)
 {
+	unsigned int i;
+#ifdef CONFIG_FRAME_POINTER
 	unsigned int *_ebp, *base_ebp;
 	unsigned int *caller;
-	unsigned int i;
+
+	for (i = 0; i < max_size; i++)
+		array[i] = 0;
 
 	asm ("movl %%ebp, %0"
 		: "=r" (_ebp)
@@ -917,8 +921,6 @@ size_t backtrace_safe(void **array, size_t max_size)
 	base_ebp = _ebp;
 	caller = (unsigned int *) *(_ebp+1);
 
-	for (i = 0; i < max_size; i++)
-		array[i] = 0;
 	for (i = 0; i < max_size; i++) {
 		array[i] = caller;
 		_ebp = (unsigned int *) *_ebp;
@@ -928,6 +930,11 @@ size_t backtrace_safe(void **array, size_t max_size)
 	}
 
 	return i + 1;
+#else
+	for (i = 0; i < max_size; i++)
+		array[i] = 0;
+	return 0;
+#endif
 }
 
 void dump_nc_power_history(void)
