@@ -370,7 +370,8 @@ KBUILD_CFLAGS   := $(ANDROID_TOOLCHAIN_FLAGS) \
 		   -fno-strict-aliasing -fno-common \
 		   -Werror-implicit-function-declaration \
 		   -Wno-format-security \
-		   -fno-delete-null-pointer-checks
+		   -fno-delete-null-pointer-checks \
+		   -std=gnu89
 KBUILD_AFLAGS_KERNEL :=
 KBUILD_CFLAGS_KERNEL :=
 KBUILD_AFLAGS   := -D__ASSEMBLY__
@@ -581,6 +582,15 @@ endif
 # This warning generated too much noise in a regular build.
 # Use make W=1 to enable this warning (see scripts/Makefile.build)
 KBUILD_CFLAGS += $(call cc-disable-warning, unused-but-set-variable)
+
+# Prevent GCC 5+ from transforming memcpy/memset loops into self-recursive calls
+KBUILD_CFLAGS += $(call cc-option,-fno-tree-loop-distribute-patterns)
+# Silence benign GCC 5+ diagnostics that trip -Werror in legacy drivers
+KBUILD_CFLAGS += $(call cc-disable-warning, bool-compare)
+KBUILD_CFLAGS += $(call cc-disable-warning, logical-not-parentheses)
+KBUILD_CFLAGS += $(call cc-disable-warning, switch-bool)
+KBUILD_CFLAGS += $(call cc-disable-warning, sizeof-array-argument)
+KBUILD_CFLAGS += $(call cc-disable-warning, maybe-uninitialized)
 
 ifdef CONFIG_FRAME_POINTER
 KBUILD_CFLAGS	+= -fno-omit-frame-pointer -fno-optimize-sibling-calls
