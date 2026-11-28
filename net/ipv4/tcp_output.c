@@ -1182,6 +1182,10 @@ int tcp_mtu_to_mss(const struct sock *sk, int pmtu)
 	/* Now subtract TCP options size, not including SACKs */
 	mss_now -= tp->tcp_header_len - sizeof(struct tcphdr);
 
+	/* CVE-2019-11479: enforce minimum sending MSS after subtracting options */
+	if (mss_now < 48)
+		mss_now = 48;
+
 	return mss_now;
 }
 
