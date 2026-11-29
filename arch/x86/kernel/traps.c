@@ -596,12 +596,12 @@ dotraplinkage void do_invalid_op(struct pt_regs *regs, long error_code)
 		else if (opcode.byte[1] == 0x3a) {
 			ssp_m128 a, b, ret;
 			int op_len, immValue;
+			unsigned long memValue;
+			unsigned int aIndex = (opcode.byte[3]>>3) & 0x7;
 
-			unsigned int aIndex = (opcode.byte[3]>>3) & 0x7;;
 			a = getXMMRegister(aIndex, testREX(prefixREX, REX_R));
 
 			// PINSRB family
-			unsigned long memValue;
 			if ((opcode.byte[2] == 0x20 || opcode.byte[2] == 0x22) &&
 				((op_len = getOp2MemValue(opcode.byte[3], regs, prefixREX, &opcode.byte[4], &memValue)) != -1)) {
 				immValue = opcode.byte[4 + op_len];

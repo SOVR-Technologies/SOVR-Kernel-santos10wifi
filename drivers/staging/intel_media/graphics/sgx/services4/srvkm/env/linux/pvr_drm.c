@@ -485,7 +485,7 @@ static int __init PVRSRVDrmInit(void)
 {
 	int ret = 0;
 	printk(KERN_INFO "__SGX_pvr init..\n");
-	printk(KERN_INFO "[drm] device ptr = 0x%x\n", g_drm_dev);
+	printk(KERN_INFO "[drm] device ptr = %p\n", g_drm_dev);
 
 	ret = SYSPVRFillCallback(g_drm_dev);
 	if (ret) {

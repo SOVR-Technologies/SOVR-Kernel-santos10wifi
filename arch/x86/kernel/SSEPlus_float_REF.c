@@ -508,10 +508,10 @@ ssp_m128 ssp_insert_ps( ssp_m128* a, ssp_m128* b, const int sel )          // Ve
 {
 	ssp_f32 tmp;
 	int count_d,zmask;
+	ssp_m128 A,B;
 
 	kernel_fpu_begin();
 
-	ssp_m128 A,B;
 	A = *a;
 	B = *b;
 

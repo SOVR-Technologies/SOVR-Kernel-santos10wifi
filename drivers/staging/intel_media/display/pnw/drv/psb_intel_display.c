@@ -1725,10 +1725,11 @@ static int mdfld_crtc_dsi_pll_calc(struct drm_crtc *crtc,
 	*(out_fp) = fp;
 
 #ifdef CONFIG_BOARD_CTP_SAMSUNG
-	u32 dphy_param = 0;
-	dphy_param = mdfld_get_dphy_param(clock.dot / 1000);
-	*(out_dphy_param) = dphy_param;
-	PSB_DEBUG_ENTRY("dsi dpll = 0x%x  fp = 0x%x dphy_param = 0x%x\n", dpll, fp, dphy_param);
+	{
+		u32 dphy_param = mdfld_get_dphy_param(clock.dot / 1000);
+		*(out_dphy_param) = dphy_param;
+		PSB_DEBUG_ENTRY("dsi dpll = 0x%x  fp = 0x%x dphy_param = 0x%x\n", dpll, fp, dphy_param);
+	}
 #else
 	PSB_DEBUG_ENTRY("dsi dpll = 0x%x  fp = 0x%x\n", dpll, fp);
 #endif
