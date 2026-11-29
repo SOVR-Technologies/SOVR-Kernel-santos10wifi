@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/sovr_kernel_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/sovr_kernel_light.png">
-    <img alt="SOVR Kernel" src="assets/sovr_kernel_light.png" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/SOVR_Kernel_Dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/SOVR_Kernel_Light.png">
+    <img alt="SOVR Kernel" src="assets/SOVR_Kernel_Light.png" width="100%">
   </picture>
 </p>
 
