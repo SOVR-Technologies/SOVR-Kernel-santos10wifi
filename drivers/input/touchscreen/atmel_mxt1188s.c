@@ -3941,10 +3941,12 @@ static ssize_t enabled_store(struct device *dev,
 	sscanf(buf, "%d", &val);
 	val = (val == 0 ? 0 : 1);
 
+	mutex_lock(&ts_data->input_dev->mutex);
 	if (val == 0)
 		mxt_stop(ts_data);
 	else
 		mxt_start(ts_data);
+	mutex_unlock(&ts_data->input_dev->mutex);
 
 	return count;
 }

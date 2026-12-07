@@ -60,6 +60,7 @@ struct sec_irled_data {
 	struct early_suspend early_suspend;
 #endif
 	bool busy_flag;
+	bool suspended;
 	spinlock_t lock;
 	char signal[MAX_SIZE];
 	int length;
@@ -282,11 +283,34 @@ static void sec_irled_send(struct sec_irled_data *data)
 	data->send_state = data->pdata->ir_irq_state();
 }
 
+static int sec_irled_acquire(struct sec_irled_data *data)
+{
+	int retries = 50;
+
+	while (retries-- > 0) {
+		spin_lock(&data->lock);
+		if (data->suspended) {
+			spin_unlock(&data->lock);
+			return -EBUSY;
+		}
+		if (!data->busy_flag) {
+			data->busy_flag = true;
+			spin_unlock(&data->lock);
+			return 0;
+		}
+		spin_unlock(&data->lock);
+		if (msleep_interruptible(100))
+			return -ERESTARTSYS;
+	}
+	return -EBUSY;
+}
+
 static ssize_t remocon_store(struct device *dev, struct device_attribute *attr,
 		const char *buf, size_t size)
 {
 	struct sec_irled_data *data = dev_get_drvdata(dev);
 	unsigned int _data;
+	int acq;
 
 	if (sscanf(buf++, "%u", &_data) == 1) {
 		if (unlikely(!_data)) {
@@ -298,15 +322,9 @@ static ssize_t remocon_store(struct device *dev, struct device_attribute *attr,
 		return -EINVAL;
 	}
 
-	while (1) {
-		spin_lock(&data->lock);
-		if (!data->busy_flag)
-			break;
-		spin_unlock(&data->lock);
-		msleep(100);
-	};
-	data->busy_flag = true;
-	spin_unlock(&data->lock);
+	acq = sec_irled_acquire(data);
+	if (acq)
+		return acq;
 
 	data->ir_sum = 0;
 	data->pdata->ir_vdd_onoff(1);
@@ -360,18 +378,12 @@ static ssize_t remocon_show(struct device *dev, struct device_attribute *attr,
 		char *buf)
 {
 	struct sec_irled_data *data = dev_get_drvdata(dev);
-	int i;
+	int i, acq;
 	char *bufp = buf;
 
-	while (1) {
-		spin_lock(&data->lock);
-		if (!data->busy_flag)
-			break;
-		spin_unlock(&data->lock);
-		msleep(100);
-	};
-	data->busy_flag = true;
-	spin_unlock(&data->lock);
+	acq = sec_irled_acquire(data);
+	if (acq)
+		return acq;
 
 	if (data->count) {
 		bufp += sprintf(bufp, "%u,",
@@ -407,16 +419,11 @@ static ssize_t remocon_state_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct sec_irled_data *data = dev_get_drvdata(dev);
+	int acq;
 
-	while (1) {
-		spin_lock(&data->lock);
-		if (!data->busy_flag)
-			break;
-		spin_unlock(&data->lock);
-		msleep(100);
-	};
-	data->busy_flag = true;
-	spin_unlock(&data->lock);
+	acq = sec_irled_acquire(data);
+	if (acq)
+		return acq;
 
 	sprintf(buf, "%d\n", data->checksum_state & data->send_state);
 
@@ -434,17 +441,11 @@ static ssize_t check_ir_show(struct device *dev, struct device_attribute *attr,
 		char *buf)
 {
 	struct sec_irled_data *data = dev_get_drvdata(dev);
-	int ret;
+	int ret, acq;
 
-	while (1) {
-		spin_lock(&data->lock);
-		if (!data->busy_flag)
-			break;
-		spin_unlock(&data->lock);
-		msleep(100);
-	};
-	data->busy_flag = true;
-	spin_unlock(&data->lock);
+	acq = sec_irled_acquire(data);
+	if (acq)
+		return acq;
 
 	data->pdata->ir_vdd_onoff(1);
 	data->pdata->ir_wake_en(1);
@@ -575,6 +576,7 @@ static int sec_irled_suspend(struct device *dev)
 		spin_unlock(&data->lock);
 		msleep(100);
 	};
+	data->suspended = true;
 	data->busy_flag = true;
 	spin_unlock(&data->lock);
 
@@ -594,6 +596,7 @@ static int sec_irled_resume(struct device *dev)
 	struct sec_irled_data *data = i2c_get_clientdata(client);
 
 	spin_lock(&data->lock);
+	data->suspended = false;
 	data->busy_flag = false;
 	spin_unlock(&data->lock);
 
