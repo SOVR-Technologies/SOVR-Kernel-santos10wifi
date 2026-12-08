@@ -112,16 +112,13 @@ Hardware-level DAC, headphone amp, speaker boost, FLL, EQ, and ADC controls for 
 
 ## Downloads & Checksums (`v4.3.1`)
 
-Grab the flashable TWRP ZIPs or raw boot images from [GitHub Releases](https://github.com/SOVR-Technologies/SOVR-Kernel-santos10wifi/releases):
+Grab the flashable TWRP ZIPs from [GitHub Releases](https://github.com/SOVR-Technologies/SOVR-Kernel-santos10wifi/releases):
 
 | Target ROM | Artifact | MD5 | SHA-256 |
 | :--- | :--- | :--- | :--- |
 | **TouchWiz `4.4.2`** | `SOVR-Kernel-v4.3.1-TW442-santos10wifi.zip` *(TWRP ZIP)* | `498bb96026668f7d9eab6548dafceb4a` | `c385a9035f01575c2709f5ba4824708d36c667e1df7575d70196aac39cc4dfce` |
-| **TouchWiz `4.4.2`** | `boot-sovr-3.4.113-v4.3.1-tw-santos10wifi.img` *(Raw Boot)* | `203c6512785e48082da70821c154cbcb` | `46ccf9f7892f8fa3db7f7fbd8a98b7589f60c3191272ad17acf8873f35dc1b64` |
 | **CM11 / LOS 11 `4.4.4`** | `SOVR-Kernel-v4.3.1-CM11-santos10wifi.zip` *(TWRP ZIP)* | `d79d0b771f02e59fd01f2edd3e272780` | `f9da6674727f18b231ac30622cf91f4d4f4efd567d109ee5a349d817827f8e7b` |
-| **CM11 / LOS 11 `4.4.4`** | `boot-sovr-3.4.113-v4.3.1-cm11-santos10wifi.img` *(Raw Boot)* | `840e57e66c80dcf974296ba58caf90df` | `902e550cb930987f52cd17fca9fe815030bfc1d69096ca11745b893afe92ae22` |
 | **LineageOS 14.1 `7.1.2`** | `SOVR-Kernel-v4.3.1-LOS14-santos10wifi.zip` *(TWRP ZIP)* | `798b1b4e63df1ef8c69c740ebbc95ba3` | `90a6f8a66a2bf0e603852e701625f5d52849a538fd5deba758c96d87b67c7aa3` |
-| **LineageOS 14.1 `7.1.2`** | `boot-sovr-3.4.113-v4.3.1-los14-santos10wifi.img` *(Raw Boot)* | `8c303bf8de1cf90d872713e1e96694d0` | `49698cdb24375be327d7704d6e3d664ab1b5a0935e160ad8bcf3cb7c52f270cf` |
 | **Root (Optional, TW)** | [`SR5-SuperSU-v2.82-SR5-20171001224502.zip`](https://download.chainfire.eu/1220/SuperSU/SR5-SuperSU-v2.82-SR5-20171001224502.zip?retrieve_file=1) | — | `b53beee2e2ca7b74f5a91f957525a660afd180c6e2ceca9017697d0686a5d49f` |
 
 > [!TIP]
@@ -132,7 +129,7 @@ Grab the flashable TWRP ZIPs or raw boot images from [GitHub Releases](https://g
 
 ## Installation
 
-### Option A — TWRP Flashable ZIP (Recommended)
+### TWRP Flashable ZIP
 Each TWRP ZIP automatically verifies `boot.img` via `SHA-256` before flashing `/dev/block/mmcblk0p10`. On CM11 it also updates `/system/lib/modules/*.ko` alongside matching ramdisk modules; on LOS 14.1 all hardware drivers are built-in inside `bzImage`.
 
 ```bash
@@ -149,16 +146,6 @@ adb reboot
 ```
 
 *(Substitute `SOVR-Kernel-v4.3.1-TW442-santos10wifi.zip` for TouchWiz `4.4.2`, or `SOVR-Kernel-v4.3.1-CM11-santos10wifi.zip` for CM11 / LOS 11 `4.4.4`.)*
-
-### Option B — Raw `boot.img` Flash
-```bash
-adb reboot recovery
-adb push boot-sovr-3.4.113-v4.3.1-los14-santos10wifi.img /data/media/0/boot_sovr.img
-adb shell 'dd if=/data/media/0/boot_sovr.img of=/dev/block/mmcblk0p10 bs=2048 conv=fsync && rm -f /data/media/0/boot_sovr.img'
-adb reboot
-```
-
-*(Note: For CM11 `4.4.4`, use the TWRP ZIP so `/system/lib/modules/*.ko` stay synced with the ramdisk `vermagic`.)*
 
 ---
 
