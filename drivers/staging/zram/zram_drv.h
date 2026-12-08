@@ -133,6 +133,7 @@ struct zram {
 	 * we can store in a disk.
 	 */
 	u64 disksize;	/* bytes */
+	u64 mem_limit;	/* bytes, 0 = unlimited */
 
 	struct zram_stats stats;
 };

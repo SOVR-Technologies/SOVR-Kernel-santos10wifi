@@ -199,6 +199,17 @@ static void handle_uncompressed_page(struct zram *zram, struct bio_vec *bvec,
 	flush_dcache_page(page);
 }
 
+static inline bool zram_mem_limit_exceeded(struct zram *zram)
+{
+	u64 used;
+
+	if (!zram->mem_limit)
+		return false;
+	used = zs_get_total_size_bytes(zram->mem_pool) +
+		((u64)(zram->stats.pages_expand) << PAGE_SHIFT);
+	return used >= zram->mem_limit;
+}
+
 static inline int is_partial_io(struct bio_vec *bvec)
 {
 	return bvec->bv_len != PAGE_SIZE;
@@ -448,6 +459,12 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 		    zram_test_flag(zram, index, ZRAM_ZERO))
 			zram_free_page(zram, index);
 
+		if (zram_mem_limit_exceeded(zram)) {
+			__free_page(page_store);
+			ret = -ENOMEM;
+			goto out;
+		}
+
 		store_offset = 0;
 		zram_set_flag(zram, index, ZRAM_UNCOMPRESSED);
 		zram_stat_inc(&zram->stats.pages_expand);
@@ -462,6 +479,11 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 	if (zram->table[index].handle ||
 	    zram_test_flag(zram, index, ZRAM_ZERO))
 		zram_free_page(zram, index);
+
+	if (zram_mem_limit_exceeded(zram)) {
+		ret = -ENOMEM;
+		goto out;
+	}
 
 	handle = zs_malloc(zram->mem_pool, clen + sizeof(*zheader));
 	if (!handle) {
